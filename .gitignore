@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.DS_Store
+Thumbs.db
+dvsync.ini
+dvsync.db
+dvsync.db-wal
+dvsync.db-shm
+logs/
+*.log
+.env

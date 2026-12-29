@@ -1,0 +1,52 @@
+{
+  "devices": [
+    {
+      "device_id": "LS01",
+      "centre_id": "C01",
+      "centre_name": "Vellaikundu",
+      "capacity_kg": 2000
+    },
+    {
+      "device_id": "LS02",
+      "centre_id": "C02",
+      "centre_name": "Karumbarai",
+      "capacity_kg": 2000
+    },
+    {
+      "device_id": "LS03",
+      "centre_id": "C03",
+      "centre_name": "Pachaikadu",
+      "capacity_kg": 3000
+    },
+    {
+      "device_id": "LS04",
+      "centre_id": "C04",
+      "centre_name": "Sembakkolli",
+      "capacity_kg": 2000
+    },
+    {
+      "device_id": "LS05",
+      "centre_id": "C05",
+      "centre_name": "Manjalodai",
+      "capacity_kg": 2000
+    },
+    {
+      "device_id": "LS06",
+      "centre_id": "C06",
+      "centre_name": "Kurinjivayal",
+      "capacity_kg": 2000
+    },
+    {
+      "device_id": "LS07",
+      "centre_id": "C07",
+      "centre_name": "Elamparai",
+      "capacity_kg": 1500
+    },
+    {
+      "device_id": "LS08",
+      "centre_id": "C08",
+      "centre_name": "Paniparai",
+      "capacity_kg": 3000
+    }
+  ]
+}
