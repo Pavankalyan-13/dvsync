@@ -1,31 +1,60 @@
 # Task 4: Incremental Sync Service
 
-A Python command-line service that incrementally synchronizes eight fictional ElaiLink leaf-shed monitors into SQLite. It handles unreliable network requests, page cursors, duplicate deliveries, corrected sensor revisions and leaf-heating excursion reports.
+A Python command-line service that incrementally synchronizes eight fictional ElaiLink leaf-shed monitors into SQLite. It handles unreliable network requests, page cursors, duplicate deliveries, corrected sensor revisions, and leaf-heating excursion reports.
 
-## 1. Project overview
+## 1. Project Overview
 
-The Devamalai Small Tea Growers' Co-operative (a fictional training scenario) keeps leaf in collection-centre sheds before the factory lorry collects it. Each gateway records temperature, shed load, fan state and power source every five minutes. `dvsync` collects those readings without double-counting them, keeps the newest revision and identifies sustained heating after a shed has cooled.
+The Devamalai Small Tea Growers' Co-operative is a fictional training scenario. It stores harvested tea leaves in collection-centre sheds before the factory lorry collects them.
 
-The client communicates with the mock gateway over HTTP only. It does not read `mock_gateway/data/` directly.
+Each gateway records the following information every five minutes:
+
+- Temperature
+- Shed load
+- Fan state
+- Power source
+
+The `dvsync` service collects these readings from the mock gateway and stores them in a local SQLite database.
+
+The service is designed to avoid duplicate readings, preserve the newest available revision, resume synchronization from saved cursors, and identify sustained leaf-heating excursions.
+
+The client communicates with the mock gateway through HTTP. It does not read files from `mock_gateway/data/` directly.
+
+### Technical Design
+
+See [docs/design.md](docs/design.md) for the architecture, module responsibilities, synchronization workflow, SQLite transaction strategy, and cursor-management design.
 
 ## 2. Features
 
-- Installable Python package with `dvsync sync`, `dvsync status` and `dvsync excursions` commands.
-- INI configuration, with the client token read only from the `DVSYNC_TOKEN` environment variable.
-- HTTP timeouts, JSON validation, retries, `Retry-After` support and bounded exponential backoff with jitter.
-- Parallel syncing across devices and sequential pagination within each device.
-- SQLite page transactions: readings and the next cursor are saved together.
-- Revision-aware upsert: unseen rows insert, a higher revision replaces, and same/lower revisions are ignored.
-- Run-level counters, per-device sync status and log entries containing UTC time, level, run ID and device ID.
-- Full-database leaf-heating excursion reporting.
+- Installable Python package with `dvsync sync`, `dvsync status`, and `dvsync excursions` commands.
+- INI-based configuration.
+- Client authentication token read from the `DVSYNC_TOKEN` environment variable.
+- HTTP timeouts and JSON response validation.
+- Retry handling for temporary network and server errors.
+- Support for `Retry-After` and exponential backoff with jitter.
+- Parallel synchronization across multiple devices.
+- Sequential pagination within each device.
+- SQLite transactions that save readings and the next cursor together.
+- Revision-aware upsert logic:
+  - New readings are inserted.
+  - A higher revision replaces an older revision.
+  - Same or lower revisions are ignored.
+- Per-device synchronization status.
+- Run-level counters and structured log entries.
+- Full-database leaf-heating excursion reports.
+- Repeatable synchronization without creating duplicate reading records.
 
-## 3. Requirements and installation
+## 3. Requirements and Installation
+
+### Requirements
 
 - Python 3.9 or newer.
 - Git.
-- No runtime third-party dependencies; the package uses the Python standard library.
+- Windows, Linux, or macOS.
+- No runtime third-party dependencies. The package uses the Python standard library.
 
-From the repository root, create and activate a virtual environment if desired, then install the package:
+### Installation on Windows
+
+Open PowerShell in the repository folder and run:
 
 ```powershell
 py -m venv .venv
@@ -34,47 +63,93 @@ py -m pip install -e .
 Copy-Item config/dvsync.example.ini dvsync.ini
 ```
 
-Edit `dvsync.ini` only if you need to change the local URL, timeouts, page limit, worker count, database path, log path or report path. Do not put a token in the INI file.
+The editable installation makes the `dvsync` command available inside the activated virtual environment.
 
-## 4. Start the local practice gateway
+Edit `dvsync.ini` only when you need to change the local gateway URL, timeouts, page limit, worker count, database path, log path, or report path.
 
-Open a first PowerShell terminal. Use a local practice value of your choice and set it in the environment before starting the server:
+Do not store the authentication token in the INI file.
+
+## 4. Start the Local Practice Gateway
+
+The project includes a local mock gateway that simulates eight leaf-shed monitoring devices.
+
+### Terminal 1: Start the gateway
+
+Open a PowerShell terminal in the repository folder.
+
+Set a local practice token and start Day 1:
 
 ```powershell
 $env:ELAILINK_MOCK_TOKEN = "choose-a-local-practice-token"
 py mock_gateway/elailink_mock.py --day 1
 ```
 
-The mock gateway listens only on `127.0.0.1`. The `--day` value is 1, 2 or 3. To simulate the next day, stop the server with `Ctrl+C` and restart it with the next day number. The database must be kept between days.
+The mock gateway listens on:
 
-In a second PowerShell terminal, set the same value for the client:
+```text
+http://127.0.0.1:8765
+```
+
+The gateway supports three simulation days:
+
+- Day 1
+- Day 2
+- Day 3
+
+To simulate the next day, stop the gateway using `Ctrl+C` and restart it with the next day number.
+
+Keep the same SQLite database between days so the service can demonstrate incremental synchronization.
+
+### Terminal 2: Configure the client
+
+Open a second PowerShell terminal in the same repository folder.
+
+Activate the virtual environment and set the same practice token:
 
 ```powershell
+.\.venv\Scripts\Activate.ps1
 $env:DVSYNC_TOKEN = "choose-a-local-practice-token"
 ```
 
-The token is not stored in client source, configuration, SQLite, logs or this repository. The mock server's practice token is supplied through `ELAILINK_MOCK_TOKEN` at runtime.
+The token is supplied at runtime through environment variables. It is not stored in the client source code, configuration file, SQLite database, or repository.
 
-Optional manual API checks while the server is running:
+### Optional API checks
+
+Check gateway health:
 
 ```powershell
 curl.exe http://127.0.0.1:8765/__health
+```
+
+Check the device endpoint:
+
+```powershell
 curl.exe http://127.0.0.1:8765/v1/devices
+```
+
+Check the authenticated device endpoint:
+
+```powershell
 curl.exe -H "Authorization: Bearer $env:ELAILINK_MOCK_TOKEN" http://127.0.0.1:8765/v1/devices
+```
+
+The following command demonstrates an invalid page limit. The API accepts limits from 10 to 100, so a limit of 5 returns HTTP 400:
+
+```powershell
 curl.exe -H "Authorization: Bearer $env:ELAILINK_MOCK_TOKEN" "http://127.0.0.1:8765/v1/devices/LS01/readings?limit=5"
 ```
 
-The first endpoint is practice-only and requires no token. The unauthenticated API call returns 401. The final call demonstrates the API's invalid-limit response (400).
+The health endpoint is practice-only and does not require authentication. The authenticated API endpoints require a valid bearer token.
 
-## 5. Command-line usage
+## 5. Command-Line Usage
 
-Show help:
+### Display help
 
 ```powershell
 dvsync --help
 ```
 
-Recorded help output:
+The available commands are:
 
 ```text
 usage: dvsync [-h] {sync,excursions,status} ...
@@ -91,61 +166,134 @@ options:
   -h, --help            show this help message and exit
 ```
 
-Sync all devices:
+### Synchronize all devices
 
 ```powershell
 dvsync sync --config dvsync.ini
 ```
 
-Sync one device (optional feature):
+### Synchronize one device
 
 ```powershell
 dvsync sync --config dvsync.ini --device LS03
 ```
 
-View device status:
+### Display synchronization status
 
 ```powershell
 dvsync status --config dvsync.ini
 ```
 
-Rebuild the excursion CSV from the complete database:
+### Generate the excursion report
 
 ```powershell
 dvsync excursions --config dvsync.ini
 ```
 
-Print without writing the CSV:
+### Preview excursions without writing the CSV
 
 ```powershell
 dvsync excursions --config dvsync.ini --dry-run
 ```
 
-Every subcommand accepts `--config PATH`. The default is `dvsync.ini` in the current directory.
+Every subcommand accepts `--config PATH`.
 
-## 6. Three-day run results
+The default configuration file is `dvsync.ini` in the current working directory.
 
-A fresh local database was used for the recorded three-day run. The full console summaries, exit codes, `/__stats` output after each sync and final `check_db.py` output are saved in [`docs/run-log.md`](docs/run-log.md).
+## 6. Three-Day Synchronization Results
 
-| Run | Exit code | Pages | Readings received | New readings | Corrected | Failed devices | Gateway requests |
+The service was tested using the three-day mock gateway simulation.
+
+The recorded results demonstrate incremental synchronization, retry handling, duplicate prevention, and revision updates.
+
+The full run information, console summaries, gateway statistics, and database verification output are available in [docs/run-log.md](docs/run-log.md).
+
+### Synchronization Summary
+
+| Run | Exit Code | Pages | Readings Received | New Readings | Corrected Readings | Failed Devices | Gateway Requests |
 |---|---:|---:|---:|---:|---:|---|---:|
 | Day 1 | 2 | 21 | 1,991 | 1,985 | 0 | LS07 | 31 |
 | Day 2 | 2 | 22 | 2,050 | 2,041 | 0 | LS07 | 32 |
-| Day 3 | 0 | 31 | 2,911 | 2,880 | 19 | none | 36 |
-| Day 3 second sync | 0 | 8 | 3 | 0 | 0 | none | 9 |
+| Day 3 | 0 | 31 | 2,911 | 2,880 | 19 | None | 36 |
+| Day 3 second sync | 0 | 8 | 3 | 0 | 0 | None | 9 additional |
 
-- Day 1 used 31 gateway requests, below the 60-request budget.
-- Day 2 served 2,050 readings for 2,041 new rows (0.44% more than new rows).
-- Day 3's first sync served 2,911 readings for 2,880 new rows (1.08% more). The second day-3 sync inserted 0 new rows. It received 3 duplicate rows from the gateway's deliberate LS05 cursor overlap; the primary key/revision rule ignored them. Combined day-3 served readings were 2,914 versus 2,880 new rows (1.18% overhead).
-- Day 1 completed in approximately 10 seconds in the recorded run, below the 60-second budget.
+### Results and Observations
 
-The exit code is 2 on days 1 and 2 because LS07 is deliberately offline in the mock gateway and its five attempts are exhausted. The other devices still sync. On day 3 LS07 is reachable and the complete run returns exit code 0.
+**Day 1**
 
-## 7. Database verification
+- 8 devices were processed.
+- 21 pages were received.
+- 1,991 readings were received.
+- 1,985 new readings were stored.
+- LS07 was deliberately offline.
+- The client exhausted its five attempts for LS07 and continued processing the other devices.
+- Exit code: 2.
 
-The final `tools/check_db.py dvsync.db` run passed every schema and integrity check. It reported 6,906 readings in total:
+**Day 2**
 
-| Device | Stored readings | Revision 2+ |
+- 8 devices were processed.
+- 22 pages were received.
+- 2,050 readings were received.
+- 2,041 new readings were stored.
+- LS07 remained offline.
+- Temporary HTTP errors were handled using retries.
+- Exit code: 2.
+
+**Day 3**
+
+- 8 devices were processed.
+- 31 pages were received.
+- 2,911 readings were received.
+- 2,880 new readings were stored.
+- 19 higher-revision readings were applied.
+- All devices synchronized successfully.
+- Exit code: 0.
+
+**Day 3: Repeat synchronization**
+
+The synchronization command was run again without clearing the database.
+
+- 8 pages were received.
+- 3 readings were received from the gateway.
+- 0 new readings were inserted.
+- 0 readings were corrected.
+- No devices failed.
+- Exit code: 0.
+
+The three received readings were duplicate deliveries caused by the mock gateway's deliberate LS05 cursor overlap. The database's primary-key and revision rules prevented duplicate records.
+
+### Request Budget
+
+The gateway request counts were:
+
+- Day 1: 31 requests.
+- Day 2: 32 requests.
+- Day 3: 36 requests.
+- Day 3 repeat: 9 additional requests.
+
+The three-day synchronization runs stayed below the 60-request budget per run.
+
+### Why Did Days 1 and 2 Return Exit Code 2?
+
+LS07 is deliberately unavailable in the Day 1 and Day 2 mock gateway simulations.
+
+The client makes five attempts for the unavailable device, records the failure, and continues synchronizing the remaining devices.
+
+On Day 3, LS07 becomes available and synchronization completes successfully with exit code 0.
+
+## 7. Database Verification
+
+The SQLite database was checked using:
+
+```powershell
+python tools/check_db.py dvsync.db
+```
+
+All schema and data-integrity checks passed.
+
+### Final Database Summary
+
+| Device | Stored Readings | Revision 2 or Higher |
 |---|---:|---:|
 | LS01 | 864 | 0 |
 | LS02 | 864 | 0 |
@@ -157,82 +305,302 @@ The final `tools/check_db.py dvsync.db` run passed every schema and integrity ch
 | LS08 | 864 | 0 |
 | **Total** | **6,906** | **19** |
 
-The 19 higher revisions belong to LS06 and were correctly applied on day 3. The database has the required primary key `(device_id, reading_id)`, stored timestamps exactly as received, and valid fan/power values.
+### Database Checks
 
-The database file, SQLite WAL files, local INI file and logs are excluded by `.gitignore`. The database is generated locally by the runbook and is not committed.
+The verification script confirmed:
 
-## 8. Excursion reports and day-2/day-3 difference
+- The `readings` table exists.
+- The `sync_state` table exists.
+- The `sync_runs` table exists.
+- All required columns are present.
+- The primary key is `(device_id, reading_id)`.
+- Required reading fields contain no NULL values.
+- All revisions are greater than or equal to 1.
+- `fan_on` values are valid.
+- Power values are `grid`, `dg`, or `none`.
+- Timestamps are stored exactly as received.
+- Every reading ID belongs to its corresponding device.
 
-The quality rule is implemented exactly as specified in `SYNC-REQUIREMENTS.md` R9. A device becomes armed after a reading at or below 24.0 °C while at least 50 kg remains. It is disarmed by a load increase greater than 20 kg or a load below 50 kg. An excursion is a run of at least three consecutive armed readings strictly above 30.0 °C; a reading at exactly 30.0 °C breaks the run.
+### Revision Updates
 
-The reports are:
+During Day 3, the service received 19 higher-revision readings for LS06.
 
-- [`reports/excursions_day2.csv`](reports/excursions_day2.csv): 3 excursions (LS02, LS04 and LS06).
-- [`reports/excursions_day3.csv`](reports/excursions_day3.csv): 4 excursions (LS02, LS04, LS07 and LS08).
+The service replaced the older versions with the newer revisions.
 
-The reports differ because the report is rebuilt from the whole database, not just the latest page. Day 3 delivers 19 corrected LS06 readings; those higher revisions change the historical temperature sequence so its day-2 run no longer qualifies as an excursion. LS07 was offline on days 1 and 2, then its historical readings arrived on day 3 and revealed an excursion. LS08's newly available third-day readings add another excursion. A whole-database rebuild is necessary to include late readings and to remove runs invalidated by corrections.
+The database still contains one record for each device and reading ID. It does not create another row when a corrected revision arrives.
 
-## 9. Retry and crash-safety decisions
+### LS05 Source Data Gap
 
-- Each HTTP request uses the configured timeout and no more than `max_attempts` attempts.
-- HTTP 429/500/502/503/504, network faults, timeouts and invalid JSON are retried. HTTP 400/401/404 are not retried. A 401 stops the complete run with exit code 1.
-- `Retry-After` is honoured when present. Otherwise the delay is 0.5, 1, 2, 4 seconds and so on, plus up to 0.25 seconds of jitter, capped at 8 seconds.
-- An offline device receives five requests when `max_attempts=5`: one initial attempt plus four retries. The fallback waits total approximately 7.5 to 8.5 seconds when no `Retry-After` is supplied (jitter dependent). For LS07 the mock returns 502 on every attempt and the client moves on after the fifth.
-- A page's rows and its `next_cursor` are saved in one SQLite transaction. If stopped before commit, that page is fetched again; committed earlier pages remain safe. If stopped after commit, the next run resumes at the stored cursor.
-- If revision 2 is stored and revision 1 arrives later, revision 2 remains because updates are accepted only when the incoming revision is strictly greater.
-- The sync path holds only one API page per device at a time; it does not load a device's full history into memory.
+LS05 contains 858 readings instead of 864.
 
-## 10. Tests
+Database verification identified one 35-minute timestamp gap on 20 November 2026, between:
 
-The project has 14 automated `unittest` tests, including backoff, revision rules, cursor persistence, excursion edge cases and an integration test that starts the local mock server in a subprocess on a free port.
+```text
+2026-11-20T09:55:00+05:30
+2026-11-20T10:30:00+05:30
+```
 
-Run them with:
+The supplied LS05 source file contains 858 readings. Reading IDs 409 through 414 are absent from the original mock source data.
+
+These six readings were not lost during synchronization. They are missing from the supplied source fixture itself.
+
+The service preserves the available source readings and does not invent or duplicate missing records.
+
+### Local Database Files
+
+The following files are excluded from Git using `.gitignore`:
+
+- `dvsync.ini`
+- `dvsync.db`
+- `dvsync.db-wal`
+- `dvsync.db-shm`
+- Local log files
+- `.venv`
+- Python cache files
+- Environment files
+
+The database is generated locally by the synchronization commands and is not committed to the repository.
+
+## 8. Excursion Reports
+
+The service identifies sustained leaf-heating events using the quality rule specified in `SYNC-REQUIREMENTS.md`, requirement R9.
+
+### Excursion Detection Rule
+
+A device becomes armed when:
+
+- Temperature is less than or equal to 24.0 °C.
+- Shed load is at least 50 kg.
+
+The device becomes disarmed when:
+
+- Shed load increases by more than 20 kg, or
+- Shed load falls below 50 kg.
+
+An excursion is reported when there are at least three consecutive armed readings strictly above 30.0 °C.
+
+A reading at exactly 30.0 °C breaks the consecutive warm-reading run.
+
+### Day 2 Report
+
+File:
+
+[reports/excursions_day2.csv](reports/excursions_day2.csv)
+
+Day 2 identified three excursions:
+
+- LS02
+- LS04
+- LS06
+
+### Day 3 Report
+
+File:
+
+[reports/excursions_day3.csv](reports/excursions_day3.csv)
+
+Day 3 identified four excursions:
+
+- LS02
+- LS04
+- LS07
+- LS08
+
+### Why Did the Reports Change?
+
+The excursion report is rebuilt using the complete SQLite database rather than only the latest synchronized page.
+
+The results changed between Day 2 and Day 3 for three reasons:
+
+1. Day 3 delivered 19 corrected LS06 readings. These higher revisions changed the historical temperature sequence, so the earlier LS06 excursion no longer qualified.
+2. LS07 was offline during Days 1 and 2. When its historical readings became available on Day 3, they revealed an excursion.
+3. LS08's newly available third-day readings added another excursion.
+
+Rebuilding the report from the complete database ensures that late-arriving readings and corrected revisions are included.
+
+## 9. Retry Handling and Crash Safety
+
+### HTTP Retry Handling
+
+Each HTTP request uses the configured timeout and a maximum number of attempts.
+
+The client retries:
+
+- HTTP 429
+- HTTP 500
+- HTTP 502
+- HTTP 503
+- HTTP 504
+- Network errors
+- Request timeouts
+- Invalid JSON responses
+
+The client does not retry HTTP 400, 401, or 404 responses.
+
+An HTTP 401 authentication failure stops the complete run with exit code 1.
+
+### Exponential Backoff
+
+The client respects the `Retry-After` response header when it is supplied.
+
+Otherwise, it uses exponential backoff with jitter:
+
+```text
+0.5 seconds
+1 second
+2 seconds
+4 seconds
+```
+
+The delay increases for subsequent attempts and is capped at 8 seconds. Up to 0.25 seconds of jitter is added.
+
+When `max_attempts=5`, an unavailable device receives one initial request and up to four retries.
+
+For LS07, the mock gateway returns HTTP 502 during the first two days. The client stops retrying after the fifth attempt and continues processing the remaining devices.
+
+### SQLite Transaction Safety
+
+A page's readings and its next cursor are saved together in one SQLite transaction.
+
+This provides the following behavior:
+
+- If the process stops before a page transaction commits, that page is fetched again.
+- Previously committed pages remain stored.
+- If a page transaction commits successfully, the next run resumes from the saved cursor.
+- Repeated page deliveries do not create duplicate reading records.
+
+### Revision Safety
+
+The service accepts an incoming reading only when its revision is strictly higher than the stored revision.
+
+For example:
+
+- Stored revision 1, incoming revision 2: update the record.
+- Stored revision 2, incoming revision 1: ignore the older revision.
+- Stored revision 2, incoming revision 2: ignore the same revision.
+
+### Memory Usage
+
+The synchronization process handles one API page per device at a time.
+
+It does not load the complete device reading history into memory.
+
+## 10. Automated Tests
+
+The project contains 14 automated `unittest` tests.
+
+The tests cover:
+
+**Database tests**
+- New reading insertion.
+- Higher-revision replacement.
+- Lower-revision rejection.
+- Same-revision rejection.
+- Atomic cursor and reading persistence.
+
+**Excursion tests**
+- Three consecutive warm readings.
+- Two warm readings not qualifying as an excursion.
+- Exactly 30.0 °C breaking the warm-reading run.
+- Fresh leaf addition disarming the device.
+- Empty shed disarming the device.
+- Highest-revision readings being used in reports.
+
+**HTTP client tests**
+- Exponential backoff with jitter.
+- `Retry-After` taking precedence.
+
+**Integration test**
+- Day 1 synchronization using the local mock gateway.
+- Page persistence and continuation after an offline device.
+
+### Run the Tests
+
+Activate the virtual environment and run:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-Full recorded output:
+### Test Result
 
 ```text
-test_cursor_and_reading_are_saved_together (test_database.DatabaseRevisionTests.test_cursor_and_reading_are_saved_together) ... ok
-test_higher_revision_replaces_previous (test_database.DatabaseRevisionTests.test_higher_revision_replaces_previous) ... ok
-test_lower_revision_does_not_replace_newer (test_database.DatabaseRevisionTests.test_lower_revision_does_not_replace_newer) ... ok
-test_new_reading_is_inserted (test_database.DatabaseRevisionTests.test_new_reading_is_inserted) ... ok
-test_same_revision_is_ignored (test_database.DatabaseRevisionTests.test_same_revision_is_ignored) ... ok
-test_empty_shed_disarms (test_excursions.ExcursionTests.test_empty_shed_disarms) ... ok
-test_exactly_thirty_degrees_breaks_run (test_excursions.ExcursionTests.test_exactly_thirty_degrees_breaks_run) ... ok
-test_fresh_leaf_addition_disarms_until_cooled (test_excursions.ExcursionTests.test_fresh_leaf_addition_disarms_until_cooled) ... ok
-test_report_uses_highest_revision_rows_supplied (test_excursions.ExcursionTests.test_report_uses_highest_revision_rows_supplied) ... ok
-test_three_consecutive_warm_readings_are_excursion (test_excursions.ExcursionTests.test_three_consecutive_warm_readings_are_excursion) ... ok
-test_two_warm_readings_are_not_excursion (test_excursions.ExcursionTests.test_two_warm_readings_are_not_excursion) ... ok
-test_exponential_backoff_with_jitter (test_http_client.RetryDelayTests.test_exponential_backoff_with_jitter) ... ok
-test_retry_after_takes_precedence (test_http_client.RetryDelayTests.test_retry_after_takes_precedence) ... ok
-test_day_one_sync_saves_pages_and_continues_after_offline_device (test_integration.MockGatewayIntegrationTests.test_day_one_sync_saves_pages_and_continues_after_offline_device) ... ok
-
-----------------------------------------------------------------------
-Ran 14 tests in 4.371s
+Ran 14 tests
 
 OK
 ```
 
-## 11. What I would do next
+All 14 automated tests passed in the verified test run.
 
-1. Add structured JSON logs and a small log-rotation policy for long-running deployments.
-2. Add an operational dashboard showing sync health, device freshness and excursion trends.
-3. Add a configurable alert destination for new excursions and devices that repeatedly fail.
-4. Add database backup/restore commands and a documented retention policy.
+## 11. Future Improvements
+
+Possible improvements for a production-ready version include:
+
+1. Add structured JSON logs and log rotation for long-running deployments.
+2. Build an operational dashboard showing synchronization health, device freshness, and excursion trends.
+3. Add configurable notifications for new excursions and repeatedly failing devices.
+4. Add database backup and restore commands with a documented retention policy.
 5. Extend integration tests to simulate process interruption between page commits and verify clean resume behavior.
 
-## 12. Security and data notice
+## 12. Security and Data Notice
 
-The gateway, co-operative, centres, sensor readings and banking/company details in the training kit are fictional. The mock service listens only on `127.0.0.1`. Do not point this client at another server. Set the token in the local environment; never commit it. Before committing, search the repository and log files for your chosen local token and confirm it is absent.
+This is a training project using a fictional gateway, co-operative, collection centres, sensor readings, and company details.
 
-## 13. Internship presentation attachments
+The mock gateway listens only on:
 
-- `internship_report.md` — editable report draft. Fill in the roll number, internship ID, dates and final public project links. Review every project description so it accurately reflects your own contribution.
-- `internship_slides.pdf` — eight-slide presentation for a short talk.
-- `internship_slides.pptx` — editable PowerPoint source for the slides.
-- `viva_answers.md` — sample answers and Task 4 technical review questions. Practise explaining them in your own words.
+```text
+127.0.0.1
+```
 
-The report and slides are working drafts. In particular, reproduce the Task 4 setup and test commands on your laptop before presenting the Task 4 verification results as your own local run.
+The client uses a token supplied through the local environment.
+
+Security precautions:
+
+- Do not commit authentication tokens.
+- Do not store tokens in the INI configuration file.
+- Do not upload local database files or environment files.
+- Keep local secrets out of source code and logs.
+- Search the repository for your chosen practice token before pushing changes to GitHub.
+
+The repository's `.gitignore` excludes local configuration, database, environment, virtual-environment, and cache files.
+
+## 13. Internship Presentation Attachments
+
+The repository also includes supporting internship materials:
+
+| File | Description |
+|---|---|
+| `internship_report.md` | Editable internship report draft |
+| `internship_slides.pdf` | Eight-slide presentation in PDF format |
+| `internship_slides.pptx` | Editable PowerPoint presentation |
+| `viva_answers.md` | Sample viva answers and technical review questions |
+
+Before submitting the internship report:
+
+- Fill in your correct name and roll number.
+- Add the actual internship ID and dates.
+- Add the final public project links.
+- Review the project descriptions and ensure they accurately represent your own work.
+- Re-run the setup and test commands on your laptop.
+- Practise explaining the synchronization workflow, retry handling, SQLite transactions, revision updates, and excursion detection.
+
+These supporting documents are drafts and should be reviewed before formal submission.
+
+---
+
+## Project Status
+
+**Task 4: Incremental Sync Service**
+
+- Python package: Implemented
+- CLI commands: Implemented
+- HTTP retry handling: Implemented
+- Multi-device synchronization: Implemented
+- SQLite storage: Implemented
+- Cursor persistence: Implemented
+- Revision-aware updates: Implemented
+- Excursion detection: Implemented
+- Automated tests: 14 passed
+- Three-day mock synchronization: Verified
+- Database integrity checks: Passed
+- GitHub repository: `https://github.com/Pavankalyan-13/dvsync`
